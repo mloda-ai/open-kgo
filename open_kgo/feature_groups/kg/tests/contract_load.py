@@ -131,14 +131,29 @@ class LoadBehaviorContract(KgContractAdapterBase):
         creds = self.valid_credentials()[cls.CONNECTOR_ID]
         feat = self.feature_under_test()
         rows = run_query(cls.CONNECTOR_ID, creds, feat)
+        assert rows, f"{cls.__name__}: projection test needs >= 1 row."
         keys = sorted(rows[0])[:2]
         dac = DataAccessCollection(credentials=Credential({cls.CONNECTOR_ID: creds}))
         projections: list[Feature | str] = [Feature(f"{feat.name}~{key}", options=feat.options) for key in keys]
         steps = planned_steps(cls, projections, data_access_collection=dac)
         assert [step.feature_names for step in steps] == [(feat.name,)], steps
         typo = Feature(f"{feat.name}~no_row_has_this_key", options=feat.options)
-        with pytest.raises(Exception, match="no row carries key 'no_row_has_this_key'"):
+        with pytest.raises(ValueError, match="no row carries key 'no_row_has_this_key'"):
             mloda.run_all([typo], compute_frameworks=[PythonDictFramework], data_access_collection=dac)
+
+    @pytest.mark.parametrize("suffix", ["~", "~~s", "~a b", "~ s"])
+    def test_a_malformed_projection_name_is_refused(self, suffix: str) -> None:
+        """A ``~`` core will not split as a part is refused with the reason, never loaded as whole rows."""
+        cls = self.connector_reader_class()
+        creds = self.valid_credentials()[cls.CONNECTOR_ID]
+        feat = self.feature_under_test()
+        bad = Feature(f"{feat.name}{suffix}", options=feat.options)
+        dac = DataAccessCollection(credentials=Credential({cls.CONNECTOR_ID: creds}))
+        reason = "is no '<name>~<row_key>' projection"
+        with pytest.raises(FeatureResolutionError, match=reason):
+            mloda.run_all([bad], compute_frameworks=[PythonDictFramework], data_access_collection=dac)
+        with pytest.raises(FeatureResolutionError, match=reason):
+            mloda.run_all([scoped_feature(cls, creds, bad)], compute_frameworks=[PythonDictFramework])
 
     def test_global_filter_on_a_row_key_projection_filters(self) -> None:
         """A ``GlobalFilter`` on ``<feature>~<row_key>`` keeps the matching rows, on PythonDict and off it."""
@@ -146,6 +161,7 @@ class LoadBehaviorContract(KgContractAdapterBase):
         creds = self.valid_credentials()[cls.CONNECTOR_ID]
         feat = self.feature_under_test()
         rows = run_query(cls.CONNECTOR_ID, creds, feat)
+        assert rows, f"{cls.__name__}: filter test needs >= 1 row."
         keys = sorted(k for k in rows[0] if all(isinstance(cls._project_value(row.get(k)), str) for row in rows))
         if not keys:
             pytest.skip(f"{cls.__name__}: no row key holds strings in every row.")

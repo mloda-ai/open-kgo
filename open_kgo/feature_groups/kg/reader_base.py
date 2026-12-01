@@ -89,6 +89,13 @@ from open_kgo.feature_groups.kg.spec import property_spec
 _PLAIN_SOURCE_SCHEME = "kg-source:///"
 
 
+def _requested_columns(feature: Any) -> list[str]:
+    """The columns a load returns for ``feature``: its whole rows unless ``parts_only``, plus one per part."""
+    name = str(feature.name)
+    whole = [] if feature.parts_only else [name]
+    return whole + [f"{name}{COLUMN_SEPARATOR}{key}" for key in sorted(feature.requested_parts)]
+
+
 def _source_label(source: str) -> str:
     """``source`` by core's URI identity recipe: no userinfo, query or fragment; secrets and path params as ``***``."""
     # Not scrub_credentials: it also masks every registered credential leaf, so a collection slot's own
@@ -291,7 +298,7 @@ class KgConnectorReaderBase(CredentialRules):
 
     @classmethod
     def load(cls, data_access: Any, features: FeatureSet) -> dict[str, list[Any]]:
-        """Reject multi-feature FeatureSets, then wrap native rows (or one row key's values) under each feature name.
+        """Reject multi-feature FeatureSets, then return whole rows and one ``<name>~<row_key>`` column per part.
 
         Concrete ``load_data`` implementations across every family read a single
         feature via ``next(iter(features.features))``; passing more than one
@@ -383,7 +390,7 @@ class KgConnectorReaderBase(CredentialRules):
                 f"{cls.__name__}.load expects exactly one feature per call "
                 f"(KG concrete load_data implementations all dispatch one feature at a time; only "
                 f"twins of one feature with equal options share a load), "
-                f"got {len(batch)}: {sorted(f.name for f in batch)}."
+                f"got {len(batch)}: {sorted(name for f in batch for name in _requested_columns(f))}."
             )
 
     @classmethod

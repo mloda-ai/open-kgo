@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 from mloda.provider import (
     ANY_OUTPUT_PART,
     CHAIN_SEPARATOR,
+    COLUMN_SEPARATOR,
     HANDLE_OPTION,
     HANDLE_SPEC,
     INPUT_DATA_STAGE,
@@ -81,6 +82,15 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
         data_access_collection: DataAccessCollection | None,
     ) -> list[SourceMatch]:
         """Valid slots from the pointer, else the collection narrowed by ``data_access_handle``."""
+        # Core serves a well-formed ``<name>~<row_key>`` as ``<name>`` with a requested part, so a name that still
+        # holds ``~`` here is one core would not split; claiming it would load whole rows under that name.
+        if COLUMN_SEPARATOR in feature_name:
+            reason = (
+                f"'{feature_name}' is no '<name>{COLUMN_SEPARATOR}<row_key>' projection: a row key must be "
+                f"non-empty, must not start with '{COLUMN_SEPARATOR}' and must not hold whitespace"
+            )
+            record_match_rejection(cls.get_class_name(), reason, stage=INPUT_DATA_STAGE)
+            return []
         reader = cls.READER_CLASS
         pointer = next((key for key in cls.pointer_keys() if key in options), None)
         if pointer is not None:

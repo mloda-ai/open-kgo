@@ -96,12 +96,6 @@ def test_load_of_parts_only_leaves_out_the_whole_rows() -> None:
     assert _WrapFakeReader.load([], _feature_set(_with_parts("my_feature", "s"))) == {"my_feature~s": []}
 
 
-def test_load_does_not_split_a_feature_name() -> None:
-    """Core serves ``~`` parts through ``requested_parts``; a name is only ever a whole-row column."""
-    rows = [{"s": "a"}]
-    assert _WrapFakeReader.load(rows, _single_feature_set("my_feature~s")) == {"my_feature~s": rows}
-
-
 def test_load_unions_the_parts_of_child_options_twins() -> None:
     """A part a chained consumer reads can arrive as a ``child_options`` twin of the base feature."""
     options = Options(context={"query_text": "q"})
@@ -131,5 +125,8 @@ def test_load_rejects_a_row_key_no_row_carries() -> None:
 def test_load_rejects_features_that_would_share_one_query_wrongly(other: Feature) -> None:
     """Only twins of one feature with equal options share a load."""
     first = _with_parts("my_feature", "s", options=Options(context={"query_text": "q"}))
-    with pytest.raises(ValueError, match="exactly one feature per call"):
+    with pytest.raises(ValueError, match="exactly one feature per call") as raised:
         _WrapFakeReader.load([{"s": "a", "n": 1}], _feature_set(first, other))
+    # The message names the requested columns, so two parts of one name tell apart.
+    columns = sorted(["my_feature~s", f"{other.name}~{next(iter(other.requested_parts))}"])
+    assert f"got 2: {columns}" in str(raised.value)
