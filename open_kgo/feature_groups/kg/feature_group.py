@@ -70,15 +70,6 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
     def declared_name_prefixes(cls) -> tuple[str, ...]:
         return (f"{cls.READER_CLASS.CONNECTOR_ID}{CHAIN_SEPARATOR}",)
 
-    # Core's declared-name check also accepts the class name and ``<ClassName>_*``; KG groups serve only the prefix.
-    @classmethod
-    def feature_name_equal_to_class_name(cls, feature_name: str) -> bool:
-        return False
-
-    @classmethod
-    def feature_name_contains_class_name_as_prefix(cls, feature_name: str) -> bool:
-        return False
-
     @classmethod
     def find_sources(
         cls,
