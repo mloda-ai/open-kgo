@@ -66,17 +66,13 @@ from pathlib import PurePath
 from types import MappingProxyType
 from typing import Any, ClassVar, Mapping
 
-from mloda.core.abstract_plugins.components.credential_scrub import (
-    _cut_path_parameter_regions,
-    mask_identity_credentials,
-    strip_uri_userinfo,
-)
 from mloda.provider import (
     COLUMN_SEPARATOR,
     INPUT_DATA_STAGE,
     ComputeFramework,
     FeatureSet,
     record_match_rejection,
+    source_identity,
 )
 
 from open_kgo.feature_groups.kg import class_guards, composition
@@ -89,12 +85,19 @@ from open_kgo.feature_groups.kg.errors import InvalidCredentialShape
 from open_kgo.feature_groups.kg.spec import property_spec
 
 
+# An empty authority, so the userinfo pass never eats the first segment of a scheme-less source.
+_PLAIN_SOURCE_SCHEME = "kg-source:///"
+
+
 def _source_label(source: str) -> str:
     """``source`` by core's URI identity recipe: no userinfo, query or fragment; secrets and path params as ``***``."""
     # Not scrub_credentials: it also masks every registered credential leaf, so a collection slot's own
-    # locator would publish as ``***``. The private core import is held stable by the <0.21 mloda pin.
-    stripped = mask_identity_credentials(strip_uri_userinfo(source))
-    return _cut_path_parameter_regions(stripped.partition("?")[0].partition("#")[0])
+    # locator would publish as ``***``. source_identity runs the recipe only on ``scheme://`` text and makes a
+    # plain path absolute, keeping ``graph.ttl?token=...``; a placeholder scheme runs the recipe on it as-is.
+    if "://" in source:
+        return source_identity(source)
+    label = source_identity(_PLAIN_SOURCE_SCHEME + source)
+    return label.removeprefix(_PLAIN_SOURCE_SCHEME)
 
 
 @dataclass(frozen=True)
