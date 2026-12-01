@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from mloda.provider import (
+    ANY_OUTPUT_PART,
     CHAIN_SEPARATOR,
-    COLUMN_SEPARATOR,
     HANDLE_OPTION,
     HANDLE_SPEC,
     INPUT_DATA_STAGE,
@@ -51,10 +51,12 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
 
     Query families claim only with ``query_text`` set. Whole rows load on ``PythonDictFramework``, which takes
     the reader's ``{feature_name: [row, ...]}`` frame as-is; a ``~<row_key>`` projection loads on any framework.
+    Any row key is an output part: core serves ``<name>~<row_key>`` as ``<name>`` with that requested part.
     """
 
     READER_CLASS: ClassVar[type[KgConnectorReaderBase]] = _UnpinnedReader  # type: ignore[assignment]
     PROPERTY_MAPPING: ClassVar[dict[str, PropertySpec]] = {HANDLE_OPTION: HANDLE_SPEC}
+    OUTPUT_PARTS: ClassVar[tuple[str, ...] | None] = (ANY_OUTPUT_PART,)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         pinned = issubclass(cls.READER_CLASS, KgConnectorReaderBase)
@@ -143,8 +145,7 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
         *,
         part: str | None = None,
     ) -> bool:
-        """Whole rows hold native objects only PythonDict keeps; a ``~<row_key>`` projection is a plain column."""
-        projection = part is not None or COLUMN_SEPARATOR in str(feature_name)
-        if not issubclass(compute_framework, PythonDictFramework) and not projection:
+        """Whole rows hold native objects only PythonDict keeps; a ``~<row_key>`` part is a plain column."""
+        if not issubclass(compute_framework, PythonDictFramework) and part is None:
             return False
         return super().supports_compute_framework(feature_name, options, compute_framework, part=part)

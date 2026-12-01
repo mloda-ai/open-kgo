@@ -309,9 +309,12 @@ class KgConnectorReaderBase(CredentialRules):
         unconditional, even when the feature name collides with a native row
         key. An empty result yields the schema-bearing zero-row frame
         ``{feature_name: []}`` (not the schema-less ``{}`` mloda rejects), so a
-        query with no matches returns zero rows without raising. A
-        ``<id>__<name>~<row_key>`` feature gets that row key's values instead,
-        a scalar column stock chained groups can consume.
+        query with no matches returns zero rows without raising. Core serves a
+        ``<id>__<name>~<row_key>`` request as ``<id>__<name>`` with ``row_key``
+        in ``requested_parts``; each part gets a ``<id>__<name>~<row_key>``
+        column of that row key's values, a scalar column stock chained groups
+        can consume. The whole-row column is left out when only parts were
+        asked for (``parts_only``).
 
         ``load_data`` is contractually required to return ``list[dict[str, Any]]``
         (every concrete in this package satisfies that). The shape check below
@@ -330,19 +333,25 @@ class KgConnectorReaderBase(CredentialRules):
                     f"{cls_name}.load_data must return list[dict[str, Any]]; "
                     f"row at index {index} is {type(row).__name__}."
                 )
-        return {str(feature.name): cls._project(str(feature.name), result) for feature in features.features}
+        # A part read by a chained consumer can arrive as a ``child_options`` twin of the base feature,
+        # so the frame unions every twin's parts; a twin asking for the whole feature keeps the whole rows.
+        frame: dict[str, list[Any]] = {}
+        for feature in features.features:
+            name = str(feature.name)
+            if not feature.parts_only:
+                frame[name] = result
+            for key in sorted(feature.requested_parts):
+                frame[f"{name}{COLUMN_SEPARATOR}{key}"] = cls._project(name, key, result)
+        return frame
 
     @classmethod
-    def _project(cls, feature_name: str, rows: list[dict[str, Any]]) -> list[Any]:
-        """Whole rows for ``<id>__<name>``; one row key's values for ``<id>__<name>~<row_key>``."""
-        _, separator, key = feature_name.partition(COLUMN_SEPARATOR)
-        if not separator:
-            return rows
+    def _project(cls, feature_name: str, key: str, rows: list[dict[str, Any]]) -> list[Any]:
+        """One row key's values: the ``<id>__<name>~<row_key>`` column."""
         # A row lacking the key (e.g. an unbound SPARQL OPTIONAL) yields None; a key no row has is a typo.
-        if not key or (rows and not any(key in row for row in rows)):
+        if rows and not any(key in row for row in rows):
             raise ValueError(
-                f"{cls.__name__}: no row carries key {key!r} requested by {feature_name!r}; "
-                f"row keys: {sorted({k for row in rows for k in row})}."
+                f"{cls.__name__}: no row carries key {key!r} requested by "
+                f"{feature_name + COLUMN_SEPARATOR + key!r}; row keys: {sorted({k for row in rows for k in row})}."
             )
         return [cls._project_value(row.get(key)) for row in rows]
 
@@ -355,8 +364,9 @@ class KgConnectorReaderBase(CredentialRules):
     def _assert_single_feature(cls, features: FeatureSet) -> None:
         """Universal precondition: ``load_data`` dispatches one feature at a time.
 
-        Sibling ``~<row_key>`` projections of one feature with equal options on one
-        framework share that load. Extracted so subclasses (e.g. ``ParamReader``) can run the guard
+        Core hands ``~<row_key>`` projections over as ``requested_parts`` of the base
+        feature; twins of one feature with equal options (differing only in
+        ``child_options``) share that load. Extracted so subclasses (e.g. ``ParamReader``) can run the guard
         at the very top of their own ``load`` override, before any per-call
         validation that iterates ``features.features`` and would otherwise pick one
         feature silently.
@@ -364,7 +374,7 @@ class KgConnectorReaderBase(CredentialRules):
         batch = list(features.features)
         first = batch[0] if batch else None
         if first is None or any(
-            str(f.name).partition(COLUMN_SEPARATOR)[0] != str(first.name).partition(COLUMN_SEPARATOR)[0]
+            str(f.name) != str(first.name)
             or dict(f.options.group) != dict(first.options.group)
             or dict(f.options.context) != dict(first.options.context)
             for f in batch
@@ -372,7 +382,7 @@ class KgConnectorReaderBase(CredentialRules):
             raise ValueError(
                 f"{cls.__name__}.load expects exactly one feature per call "
                 f"(KG concrete load_data implementations all dispatch one feature at a time; only "
-                f"'~<row_key>' projections of one feature with equal options share a load), "
+                f"twins of one feature with equal options share a load), "
                 f"got {len(batch)}: {sorted(f.name for f in batch)}."
             )
 
