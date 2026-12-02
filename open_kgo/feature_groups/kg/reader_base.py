@@ -379,6 +379,16 @@ class KgConnectorReaderBase(CredentialRules):
         feature silently.
         """
         batch = list(features.features)
+        # The reader never parses ``~``: core serves ``<name>~<row_key>`` as ``<name>`` with a requested part. A name
+        # still holding ``~`` came through a path core does not resolve parts on, so refuse it before any query runs.
+        leftover = sorted(str(f.name) for f in batch if COLUMN_SEPARATOR in str(f.name))
+        if leftover:
+            raise ValueError(
+                f"{cls.__name__}.load got {leftover}: a '{COLUMN_SEPARATOR}' name reaches a KG reader only through a "
+                f"path where mloda does not resolve output parts (an index, keep_index or link column, "
+                f"mloda-ai/mloda#3382) or as no well-formed '<name>{COLUMN_SEPARATOR}<row_key>' projection; "
+                f"KG readers never split feature names."
+            )
         first = batch[0] if batch else None
         if first is None or any(
             str(f.name) != str(first.name)
@@ -390,7 +400,7 @@ class KgConnectorReaderBase(CredentialRules):
                 f"{cls.__name__}.load expects exactly one feature per call "
                 f"(KG concrete load_data implementations all dispatch one feature at a time; only "
                 f"twins of one feature with equal options share a load), "
-                f"got {len(batch)}: {sorted(name for f in batch for name in _requested_columns(f))}."
+                f"got {len(batch)} features asking for {sorted(name for f in batch for name in _requested_columns(f))}."
             )
 
     @classmethod

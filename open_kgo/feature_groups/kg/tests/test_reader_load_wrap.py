@@ -129,4 +129,11 @@ def test_load_rejects_features_that_would_share_one_query_wrongly(other: Feature
         _WrapFakeReader.load([{"s": "a", "n": 1}], _feature_set(first, other))
     # The message names the requested columns, so two parts of one name tell apart.
     columns = sorted(["my_feature~s", f"{other.name}~{next(iter(other.requested_parts))}"])
-    assert f"got 2: {columns}" in str(raised.value)
+    assert f"got 2 features asking for {columns}" in str(raised.value)
+
+
+@pytest.mark.parametrize("name", ["my_feature~s", "my_feature~", "my_feature~ s"])
+def test_load_refuses_a_name_holding_the_part_separator(name: str) -> None:
+    """The reader never splits names: a ``~`` name without core's parts fails before ``load_data`` runs."""
+    with pytest.raises(ValueError, match="KG readers never split feature names"):
+        _WrapFakeReader.load([{"s": "a"}], _single_feature_set(name))

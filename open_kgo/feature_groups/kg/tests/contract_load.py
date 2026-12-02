@@ -22,6 +22,7 @@ from mloda.user import (
     Feature,
     FeatureResolutionError,
     GlobalFilter,
+    Index,
     Options,
     mloda,
 )
@@ -154,6 +155,47 @@ class LoadBehaviorContract(KgContractAdapterBase):
             mloda.run_all([bad], compute_frameworks=[PythonDictFramework], data_access_collection=dac)
         with pytest.raises(FeatureResolutionError, match=reason):
             mloda.run_all([scoped_feature(cls, creds, bad)], compute_frameworks=[PythonDictFramework])
+
+    def test_direct_load_refuses_a_projection_name(self) -> None:
+        """Outside mloda nobody stamps parts, so a direct ``load`` of ``<feature>~<key>`` fails before the query."""
+        cls = self.connector_reader_class()
+        feat = self.feature_under_test()
+        features = FeatureSet()
+        features.add(Feature(f"{feat.name}~s", options=feat.options))
+        with pytest.raises(ValueError, match="KG readers never split feature names"):
+            cls.load(self.valid_credentials(), features)
+
+    @pytest.mark.xfail(strict=True, reason="mloda-ai/mloda#3383: has_source passes '<base>~<part>' whole")
+    def test_has_source_answers_for_a_projection_as_for_its_base(self) -> None:
+        cls = self.connector_reader_class()
+        creds = self.valid_credentials()[cls.CONNECTOR_ID]
+        feat = self.feature_under_test()
+        dac = DataAccessCollection(credentials=Credential({cls.CONNECTOR_ID: creds}))
+        group = feature_group_of(cls)
+        assert group.has_source(feat.options, dac, feat.name) is True
+        assert group.has_source(feat.options, dac, f"{feat.name}~s") is True
+
+    # raises=ValueError: until core resolves the part this must fail loudly; a wrong result is a real failure.
+    @pytest.mark.xfail(
+        strict=True, raises=ValueError, reason="mloda-ai/mloda#3382: index columns are not resolved as output parts"
+    )
+    def test_keep_index_on_a_projection_returns_both_parts(self) -> None:
+        cls = self.connector_reader_class()
+        creds = self.valid_credentials()[cls.CONNECTOR_ID]
+        feat = self.feature_under_test()
+        rows = run_query(cls.CONNECTOR_ID, creds, feat)
+        assert rows, f"{cls.__name__}: index test needs >= 1 row."
+        index_key, value_key = (sorted(rows[0]) * 2)[:2]
+        dac = DataAccessCollection(credentials=Credential({cls.CONNECTOR_ID: creds}))
+        indexed = Feature(
+            f"{feat.name}~{value_key}",
+            options=feat.options,
+            index=Index((f"{feat.name}~{index_key}",)),
+            keep_index=True,
+        )
+        partitions = mloda.run_all([indexed], compute_frameworks=[PythonDictFramework], data_access_collection=dac)
+        columns = {column for partition in partitions for column in partition}
+        assert {f"{feat.name}~{value_key}", f"{feat.name}~{index_key}"} <= columns, columns
 
     def test_global_filter_on_a_row_key_projection_filters(self) -> None:
         """A ``GlobalFilter`` on ``<feature>~<row_key>`` keeps the matching rows, on PythonDict and off it."""
