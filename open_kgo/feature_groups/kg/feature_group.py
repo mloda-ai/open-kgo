@@ -86,8 +86,9 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
         # holds ``~`` here is one core would not split; claiming it would load whole rows under that name.
         if COLUMN_SEPARATOR in feature_name:
             reason = (
-                f"'{feature_name}' is no '<name>{COLUMN_SEPARATOR}<row_key>' projection: a row key must be "
-                f"non-empty, must not start with '{COLUMN_SEPARATOR}' and must not hold whitespace"
+                f"'{feature_name}' is no '<name>{COLUMN_SEPARATOR}<row_key>' projection mloda resolved: the name "
+                f"before '{COLUMN_SEPARATOR}' must be non-empty, and the row key must be non-empty, must not start "
+                f"with '{COLUMN_SEPARATOR}' and must not hold whitespace"
             )
             record_match_rejection(cls.get_class_name(), reason, stage=INPUT_DATA_STAGE)
             return []

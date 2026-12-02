@@ -385,8 +385,8 @@ class KgConnectorReaderBase(CredentialRules):
         if leftover:
             raise ValueError(
                 f"{cls.__name__}.load got {leftover}: a '{COLUMN_SEPARATOR}' name reaches a KG reader only through a "
-                f"path where mloda does not resolve output parts (an index, keep_index or link column, "
-                f"mloda-ai/mloda#3382) or as no well-formed '<name>{COLUMN_SEPARATOR}<row_key>' projection; "
+                f"path where mloda does not resolve output parts (a Link key column, mloda-ai/mloda#3382), "
+                f"through a direct load call, or as no well-formed '<name>{COLUMN_SEPARATOR}<row_key>' projection; "
                 f"KG readers never split feature names."
             )
         first = batch[0] if batch else None

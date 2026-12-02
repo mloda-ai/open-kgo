@@ -165,15 +165,23 @@ class LoadBehaviorContract(KgContractAdapterBase):
         with pytest.raises(ValueError, match="KG readers never split feature names"):
             cls.load(self.valid_credentials(), features)
 
+    def test_has_source_finds_the_base_feature(self) -> None:
+        """Kept out of the expected failure below, so a regression on the base name can't hide there."""
+        cls = self.connector_reader_class()
+        dac = DataAccessCollection(
+            credentials=Credential({cls.CONNECTOR_ID: self.valid_credentials()[cls.CONNECTOR_ID]})
+        )
+        feat = self.feature_under_test()
+        assert feature_group_of(cls).has_source(feat.options, dac, feat.name) is True
+
     @pytest.mark.xfail(strict=True, reason="mloda-ai/mloda#3383: has_source passes '<base>~<part>' whole")
     def test_has_source_answers_for_a_projection_as_for_its_base(self) -> None:
         cls = self.connector_reader_class()
-        creds = self.valid_credentials()[cls.CONNECTOR_ID]
+        dac = DataAccessCollection(
+            credentials=Credential({cls.CONNECTOR_ID: self.valid_credentials()[cls.CONNECTOR_ID]})
+        )
         feat = self.feature_under_test()
-        dac = DataAccessCollection(credentials=Credential({cls.CONNECTOR_ID: creds}))
-        group = feature_group_of(cls)
-        assert group.has_source(feat.options, dac, feat.name) is True
-        assert group.has_source(feat.options, dac, f"{feat.name}~s") is True
+        assert feature_group_of(cls).has_source(feat.options, dac, f"{feat.name}~s") is True
 
     # raises=ValueError: until core resolves the part this must fail loudly; a wrong result is a real failure.
     @pytest.mark.xfail(
