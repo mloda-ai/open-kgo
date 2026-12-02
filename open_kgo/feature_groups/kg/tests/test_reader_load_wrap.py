@@ -74,31 +74,66 @@ def test_load_rejects_non_dict_rows() -> None:
         _WrapFakeReader.load([("s", "x")], _single_feature_set("my_feature"))
 
 
-def test_load_projects_row_keys_for_sibling_features_in_one_load() -> None:
-    """``name~key`` yields that key's values (None where a row lacks it) next to the whole-row base column."""
+def _with_parts(name: str, *parts: str, whole: bool = False, options: Options | None = None) -> Feature:
+    """``name`` stamped the way core serves ``name~<part>`` requests: each part in ``requested_parts``."""
+    feature = Feature(name, options=options)
+    feature.requested_parts = frozenset(parts)
+    feature.parts_only = not whole
+    return feature
+
+
+def test_load_projects_requested_parts_next_to_the_whole_rows() -> None:
+    """Each requested part yields ``name~key`` (None where a row lacks the key) next to the whole-row column."""
     rows = [{"s": "a", "n": 1}, {"s": "b"}]
-    fs = _feature_set(Feature("my_feature"), Feature("my_feature~s"), Feature("my_feature~n"))
-    assert _WrapFakeReader.load(rows, fs) == {"my_feature": rows, "my_feature~s": ["a", "b"], "my_feature~n": [1, None]}
-    assert _WrapFakeReader.load([], _single_feature_set("my_feature~s")) == {"my_feature~s": []}
+    fs = _feature_set(_with_parts("my_feature", "s", "n", whole=True))
+    assert _WrapFakeReader.load(rows, fs) == {"my_feature": rows, "my_feature~n": [1, None], "my_feature~s": ["a", "b"]}
 
 
-@pytest.mark.parametrize(("name", "rows"), [("my_feature~typo", [{"s": "a"}]), ("my_feature~", [])])
-def test_load_rejects_a_row_key_no_row_carries(name: str, rows: list[dict[str, Any]]) -> None:
-    with pytest.raises(ValueError, match="no row carries key"):
-        _WrapFakeReader.load(rows, _single_feature_set(name))
+def test_load_of_parts_only_leaves_out_the_whole_rows() -> None:
+    rows = [{"s": "a", "n": 1}, {"s": "b"}]
+    fs = _feature_set(_with_parts("my_feature", "s", "n"))
+    assert _WrapFakeReader.load(rows, fs) == {"my_feature~n": [1, None], "my_feature~s": ["a", "b"]}
+    assert _WrapFakeReader.load([], _feature_set(_with_parts("my_feature", "s"))) == {"my_feature~s": []}
+
+
+def test_load_unions_the_parts_of_child_options_twins() -> None:
+    """A part a chained consumer reads can arrive as a ``child_options`` twin of the base feature."""
+    options = Options(context={"query_text": "q"})
+    direct = _with_parts("my_feature", "s", options=options)
+    chained = _with_parts("my_feature", "n", options=options)
+    chained.child_options = Options(group={"consumer": "sum_aggr"})
+    fs = _feature_set(direct, chained)
+    assert len(fs.features) == 2
+    rows = [{"s": "a", "n": 1}]
+    assert _WrapFakeReader.load(rows, fs) == {"my_feature~n": [1], "my_feature~s": ["a"]}
+
+
+def test_load_rejects_a_row_key_no_row_carries() -> None:
+    with pytest.raises(ValueError, match="no row carries key 'typo' requested by 'my_feature~typo'"):
+        _WrapFakeReader.load([{"s": "a"}], _feature_set(_with_parts("my_feature", "typo")))
 
 
 @pytest.mark.parametrize(
     "other",
     [
-        Feature("other_feature~s"),
-        Feature("my_feature~n", options=Options(context={"query_text": "different"})),
-        Feature("my_feature~n", options=Options(group={"variant": "b"}, context={"query_text": "q"})),
+        _with_parts("other_feature", "s"),
+        _with_parts("my_feature", "n", options=Options(context={"query_text": "different"})),
+        _with_parts("my_feature", "n", options=Options(group={"variant": "b"}, context={"query_text": "q"})),
     ],
     ids=["other_base", "other_context", "other_group"],
 )
-def test_load_rejects_siblings_that_would_share_one_query_wrongly(other: Feature) -> None:
-    """Only projections of one base feature with equal options share a load."""
-    first = Feature("my_feature~s", options=Options(context={"query_text": "q"}))
-    with pytest.raises(ValueError, match="exactly one feature per call"):
+def test_load_rejects_features_that_would_share_one_query_wrongly(other: Feature) -> None:
+    """Only twins of one feature with equal options share a load."""
+    first = _with_parts("my_feature", "s", options=Options(context={"query_text": "q"}))
+    with pytest.raises(ValueError, match="exactly one feature per call") as raised:
         _WrapFakeReader.load([{"s": "a", "n": 1}], _feature_set(first, other))
+    # The message names the requested columns, so two parts of one name tell apart.
+    columns = sorted(["my_feature~s", f"{other.name}~{next(iter(other.requested_parts))}"])
+    assert f"got 2 features asking for {columns}" in str(raised.value)
+
+
+@pytest.mark.parametrize("name", ["my_feature~s", "my_feature~", "my_feature~ s"])
+def test_load_refuses_a_name_holding_the_part_separator(name: str) -> None:
+    """The reader never splits names: a ``~`` name without core's parts fails before ``load_data`` runs."""
+    with pytest.raises(ValueError, match="KG readers never split feature names"):
+        _WrapFakeReader.load([{"s": "a"}], _single_feature_set(name))

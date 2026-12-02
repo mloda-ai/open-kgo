@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from mloda.provider import (
+    ANY_OUTPUT_PART,
     CHAIN_SEPARATOR,
     COLUMN_SEPARATOR,
     HANDLE_OPTION,
@@ -51,10 +52,12 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
 
     Query families claim only with ``query_text`` set. Whole rows load on ``PythonDictFramework``, which takes
     the reader's ``{feature_name: [row, ...]}`` frame as-is; a ``~<row_key>`` projection loads on any framework.
+    Any row key is an output part: core serves ``<name>~<row_key>`` as ``<name>`` with that requested part.
     """
 
     READER_CLASS: ClassVar[type[KgConnectorReaderBase]] = _UnpinnedReader  # type: ignore[assignment]
     PROPERTY_MAPPING: ClassVar[dict[str, PropertySpec]] = {HANDLE_OPTION: HANDLE_SPEC}
+    OUTPUT_PARTS: ClassVar[tuple[str, ...] | None] = (ANY_OUTPUT_PART,)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         pinned = issubclass(cls.READER_CLASS, KgConnectorReaderBase)
@@ -79,6 +82,16 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
         data_access_collection: DataAccessCollection | None,
     ) -> list[SourceMatch]:
         """Valid slots from the pointer, else the collection narrowed by ``data_access_handle``."""
+        # Core serves a well-formed ``<name>~<row_key>`` as ``<name>`` with a requested part, so a name that still
+        # holds ``~`` here is one core would not split; claiming it would load whole rows under that name.
+        if COLUMN_SEPARATOR in feature_name:
+            reason = (
+                f"'{feature_name}' is no '<name>{COLUMN_SEPARATOR}<row_key>' projection mloda resolved: the name "
+                f"before '{COLUMN_SEPARATOR}' must be non-empty, and the row key must be non-empty, must not start "
+                f"with '{COLUMN_SEPARATOR}' and must not hold whitespace"
+            )
+            record_match_rejection(cls.get_class_name(), reason, stage=INPUT_DATA_STAGE)
+            return []
         reader = cls.READER_CLASS
         pointer = next((key for key in cls.pointer_keys() if key in options), None)
         if pointer is not None:
@@ -143,8 +156,7 @@ class KgConnectorFeatureGroupBase(SourceFeatureGroup):
         *,
         part: str | None = None,
     ) -> bool:
-        """Whole rows hold native objects only PythonDict keeps; a ``~<row_key>`` projection is a plain column."""
-        projection = part is not None or COLUMN_SEPARATOR in str(feature_name)
-        if not issubclass(compute_framework, PythonDictFramework) and not projection:
+        """Whole rows hold native objects only PythonDict keeps; a ``~<row_key>`` part is a plain column."""
+        if not issubclass(compute_framework, PythonDictFramework) and part is None:
             return False
         return super().supports_compute_framework(feature_name, options, compute_framework, part=part)
